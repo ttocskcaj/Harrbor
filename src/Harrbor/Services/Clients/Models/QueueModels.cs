@@ -56,6 +56,12 @@ public class QueueRecord
     [JsonPropertyName("downloadClient")]
     public string? DownloadClient { get; set; }
 
+    /// <summary>
+    /// Download protocol reported by Sonarr/Radarr ("torrent" or "usenet").
+    /// </summary>
+    [JsonPropertyName("protocol")]
+    public string? Protocol { get; set; }
+
     [JsonPropertyName("outputPath")]
     public string? OutputPath { get; set; }
 

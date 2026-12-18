@@ -141,6 +141,26 @@ public class MediaServiceClientBaseTests : IDisposable
     }
 
     [Fact]
+    public async Task GetQueueAsync_SkipsNonTorrentRecords()
+    {
+        // Arrange - usenet (SABnzbd) items share the *arr queue but have GUID download ids
+        var queueResponse = new QueueResponseBuilder()
+            .WithTotalRecords(2)
+            .AddRecord(new QueueRecordBuilder().WithDownloadId("ABC123").WithProtocol("torrent").Build())
+            .AddRecord(new QueueRecordBuilder().WithDownloadId("0D2FF8DD-F2F6-49E4-AB21-803DB771AA06").WithProtocol("usenet").Build())
+            .AddRecord(new QueueRecordBuilder().WithDownloadId("DEF456").WithProtocol(null).Build())
+            .Build();
+
+        _handler.QueueJsonResponse(queueResponse);
+
+        // Act
+        var result = await _client.GetQueueAsync(TestContext.Current.CancellationToken);
+
+        // Assert - torrent and protocol-less records are kept, usenet is skipped
+        result.Select(r => r.DownloadId).Should().BeEquivalentTo(["ABC123", "DEF456"]);
+    }
+
+    [Fact]
     public async Task IsDownloadInQueueAsync_Exists_ReturnsTrue()
     {
         // Arrange

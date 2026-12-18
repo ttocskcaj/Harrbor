@@ -464,6 +464,7 @@ public class QueueRecordBuilder
     private string? _trackedDownloadState = "downloading";
     private string? _trackedDownloadStatus;
     private string? _downloadClient;
+    private string? _protocol = "torrent";
     private string? _outputPath = "/downloads/Test.Release.S01E01.1080p";
     private string? _errorMessage;
 
@@ -509,6 +510,12 @@ public class QueueRecordBuilder
         return this;
     }
 
+    public QueueRecordBuilder WithProtocol(string? protocol)
+    {
+        _protocol = protocol;
+        return this;
+    }
+
     public QueueRecordBuilder WithOutputPath(string? outputPath)
     {
         _outputPath = outputPath;
@@ -532,6 +539,7 @@ public class QueueRecordBuilder
             TrackedDownloadState = _trackedDownloadState,
             TrackedDownloadStatus = _trackedDownloadStatus,
             DownloadClient = _downloadClient,
+            Protocol = _protocol,
             OutputPath = _outputPath,
             ErrorMessage = _errorMessage
         };

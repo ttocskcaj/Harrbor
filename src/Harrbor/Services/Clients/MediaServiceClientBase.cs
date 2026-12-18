@@ -102,6 +102,12 @@ public abstract class MediaServiceClientBase : IMediaService
                 if (string.IsNullOrEmpty(record.DownloadId))
                     continue;
 
+                // Harrbor only manages qBittorrent downloads. Other protocols (e.g. usenet via SABnzbd)
+                // share the *arr queue but their DownloadIds are not torrent hashes.
+                if (!string.IsNullOrEmpty(record.Protocol) &&
+                    !record.Protocol.Equals("torrent", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 items.Add(new QueueItem(
                     DownloadId: record.DownloadId.ToUpperInvariant(),
                     Title: record.Title,

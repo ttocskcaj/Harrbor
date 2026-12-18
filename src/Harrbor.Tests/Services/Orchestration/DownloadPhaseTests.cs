@@ -107,6 +107,43 @@ public class DownloadPhaseTests
     }
 
     [Fact]
+    public async Task ProcessDownloads_DownloadIdNotATorrentHash_StopsTrackingAndContinues()
+    {
+        // Arrange - a usenet GUID tracked by an older version, plus a normal torrent
+        using var dbContext = TestDbContextFactory.Create();
+        dbContext.TrackedReleases.Add(new TrackedReleaseBuilder()
+            .WithDownloadId("0D2FF8DD-F2F6-49E4-AB21-803DB771AA06")
+            .WithName("Usenet Release")
+            .WithJobName("test-job")
+            .WithDownloadStatus(DownloadStatus.Pending)
+            .Build());
+        dbContext.TrackedReleases.Add(new TrackedReleaseBuilder()
+            .WithDownloadId("ABC123")
+            .WithName("Torrent Release")
+            .WithJobName("test-job")
+            .WithDownloadStatus(DownloadStatus.Pending)
+            .Build());
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        A.CallTo(() => _qBittorrentClient.GetTorrentAsync("0D2FF8DD-F2F6-49E4-AB21-803DB771AA06", A<CancellationToken>._))
+            .ThrowsAsync(new ArgumentException("The parameter must be a hexadecimal representation of SHA-1 hash.", "hash"));
+        A.CallTo(() => _qBittorrentClient.GetTorrentAsync("ABC123", A<CancellationToken>._))
+            .Returns(new TorrentInfo { Hash = "ABC123", Name = "Torrent Release", Progress = 1.0, ContentPath = "/downloads/Torrent.Release", SavePath = "/downloads" });
+
+        var job = new JobDefinitionBuilder().WithName("test-job").Build();
+        var handler = CreateHandler();
+
+        // Act
+        await handler.ExecuteAsync(job, dbContext, _qBittorrentClient, CancellationToken.None);
+
+        // Assert - the bad row is gone and the torrent still progressed
+        var releases = await dbContext.TrackedReleases.ToListAsync(TestContext.Current.CancellationToken);
+        releases.Should().ContainSingle();
+        releases[0].DownloadId.Should().Be("ABC123");
+        releases[0].DownloadStatus.Should().Be(DownloadStatus.Completed);
+    }
+
+    [Fact]
     public async Task ProcessDownloads_TorrentNotFound_RemainsInPending()
     {
         // Arrange

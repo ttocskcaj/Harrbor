@@ -64,6 +64,17 @@ public class DownloadPhaseHandler : IDownloadPhaseHandler
                     job.Name, release.Name, release.DownloadId, ex.Message);
                 continue;
             }
+            catch (ArgumentException ex)
+            {
+                // The DownloadId is not a torrent hash (e.g. a usenet item tracked before non-torrent
+                // queue records were filtered out). It can never resolve in qBittorrent, so stop tracking
+                // it instead of failing the whole phase every cycle.
+                _logger.LogWarning(
+                    "Job '{JobName}': DownloadId '{DownloadId}' for '{ReleaseName}' is not a torrent hash ({Error}); no longer tracking it",
+                    job.Name, release.DownloadId, release.Name, ex.Message);
+                dbContext.TrackedReleases.Remove(release);
+                continue;
+            }
 
             if (torrent == null)
             {

@@ -6,6 +6,7 @@ using Harrbor.Data.Entities;
 using Harrbor.Services.Clients.Models;
 using Harrbor.Services.RemoteStorage;
 using Harrbor.Tests.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Harrbor.Tests.Api;
@@ -38,6 +39,7 @@ public class SystemAndJobEndpointTests : ApiTestBase
     {
         A.CallTo(() => Factory.Remote.TestConnectionAsync(A<CancellationToken>._))
             .Returns(new RemoteStorageConnectionResult(false, "connection refused"));
+        await Factory.Services.GetRequiredService<RemoteStorageMonitor>().CheckAsync(_ct);
 
         var health = await Client.GetJsonAsync("/api/v1/health");
 
@@ -46,6 +48,8 @@ public class SystemAndJobEndpointTests : ApiTestBase
         checks.Keys.Should().BeEquivalentTo("database", "qbittorrent", "sonarr", "radarr", "remote-storage", "converter-tools");
         checks["database"].GetProperty("status").GetString().Should().Be("Healthy");
         checks["remote-storage"].GetProperty("description").GetString().Should().Be("connection refused");
+        checks["remote-storage"].GetProperty("checkedAtUtc").GetString().Should().EndWith("Z");
+        checks["database"].GetProperty("checkedAtUtc").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact]

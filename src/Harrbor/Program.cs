@@ -96,6 +96,8 @@ try
 
     // Background Worker
     builder.Services.AddHostedService<OrchestrationWorker>();
+    builder.Services.AddSingleton<RemoteStorageMonitor>();
+    builder.Services.AddHostedService(p => p.GetRequiredService<RemoteStorageMonitor>());
 
     // Health Checks
     builder.Services.AddHealthChecks()

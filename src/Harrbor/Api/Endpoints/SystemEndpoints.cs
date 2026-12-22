@@ -48,15 +48,11 @@ public static class SystemEndpoints
     }
 
     private static async Task<HealthResponse> GetHealthAsync(
-        HealthCheckService healthChecks, IRemoteStorageService remoteStorage, IOptions<JobOptions> jobs,
+        HealthCheckService healthChecks, RemoteStorageMonitor remoteStorage, IOptions<JobOptions> jobs,
         ConverterRegistry registry, ToolChecker toolChecker, CancellationToken ct)
     {
         var reportTask = healthChecks.CheckHealthAsync(ct);
-        var rcloneTask = MeasureAsync("remote-storage", async () =>
-        {
-            var result = await remoteStorage.TestConnectionAsync(ct);
-            return result.Success ? null : result.Error ?? "Connection failed";
-        });
+        var remoteTask = remoteStorage.GetLastAsync(ct);
         var toolsTask = MeasureAsync("converter-tools", async () =>
         {
             var tools = jobs.Value.Definitions.Where(j => j.Enabled).SelectMany(j => j.Converters)
@@ -66,10 +62,11 @@ public static class SystemEndpoints
         });
 
         var report = await reportTask;
+        var remote = await remoteTask;
         var checks = report.Entries
             .Select(e => new HealthCheckEntry(
                 e.Key, e.Value.Status.ToString(), e.Value.Description ?? e.Value.Exception?.Message, e.Value.Duration.TotalMilliseconds))
-            .Append(await rcloneTask)
+            .Append(Entry("remote-storage", remote.Problem, remote.Duration) with { CheckedAtUtc = remote.CheckedAtUtc })
             .Append(await toolsTask)
             .ToList();
         var healthy = nameof(HealthStatus.Healthy);
@@ -89,9 +86,11 @@ public static class SystemEndpoints
         {
             problem = ex.Message;
         }
-        return new HealthCheckEntry(
-            name, problem == null ? nameof(HealthStatus.Healthy) : nameof(HealthStatus.Unhealthy), problem, stopwatch.Elapsed.TotalMilliseconds);
+        return Entry(name, problem, stopwatch.Elapsed);
     }
+
+    private static HealthCheckEntry Entry(string name, string? problem, TimeSpan duration) => new(
+        name, problem == null ? nameof(HealthStatus.Healthy) : nameof(HealthStatus.Unhealthy), problem, duration.TotalMilliseconds);
 
     private static ConfigResponse GetConfig(
         IOptions<HarrborOptions> harrbor, IOptions<QBittorrentOptions> qBittorrent, IOptions<SonarrOptions> sonarr,

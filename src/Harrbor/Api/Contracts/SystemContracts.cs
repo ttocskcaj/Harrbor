@@ -18,7 +18,7 @@ public record ReleaseCounts(int Total, int Failed, int Held, IReadOnlyDictionary
 
 public record HealthResponse(string Status, IReadOnlyList<HealthCheckEntry> Checks);
 
-public record HealthCheckEntry(string Name, string Status, string? Description, double DurationMs);
+public record HealthCheckEntry(string Name, string Status, string? Description, double DurationMs, DateTime? CheckedAtUtc = null);
 
 public record ActivityResponse(IReadOnlyList<TransferActivity> Transfers, IReadOnlyList<ConversionActivity> Conversions);
 

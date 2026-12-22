@@ -57,8 +57,10 @@ RUN set -eu; \
     dovi_tool --version
 
 # Install dependencies and configure user in single layer
-# (ffmpeg/ffprobe + mkvtoolnix are used by media converters)
-RUN apk add --no-cache rclone shadow su-exec tzdata ffmpeg mkvtoolnix \
+# (ffmpeg/ffprobe + mkvtoolnix are used by media converters; the upgrade picks up Alpine
+# security fixes that the base image doesn't have yet)
+RUN apk upgrade --no-cache \
+    && apk add --no-cache rclone shadow su-exec tzdata ffmpeg mkvtoolnix \
     && addgroup -g 1000 harrbor \
     && adduser -u 1000 -G harrbor -h /home/harrbor -s /bin/sh -D harrbor \
     # Create .ssh directory for mounted SSH keys

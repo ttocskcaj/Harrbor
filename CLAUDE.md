@@ -61,12 +61,26 @@ The staged item is the torrent's top-level item (`TrackedRelease.RemoteItemPath`
 - **IQBittorrentClient** - Wrapper around qBittorrent API for torrent state queries and category management
 - **MediaServiceResolver** - Resolves the correct media service based on job's `ServiceType`
 
+### Management API
+
+REST API under `/api/v1` (`Api/`, one file per area in `Api/Endpoints/`), guarded by `ApiKeyMiddleware` (`X-Api-Key` = `Api:ApiKey`; no key configured means 503). User docs: `docs/wiki/API.md`.
+
+- **JobControl** - Per-job lock, wake signal, persisted pause (`JobState`), last-cycle info. A cycle holds the job's lock; anything else that changes a release's status must take it too
+- **ReleaseActionService** / `ReleaseRules` / `ReleaseStages` (`Services/ReleaseManagement/`) - What can be done to a release and when. `ReleaseStages` are EF-translatable expressions
+- `BackgroundWorkTracker.TryCancel` stops one transfer/conversion; its `onCancelled` callback records it. A host shutdown is not a cancel
+- Throw a `RequestException` subclass for 400/404/409/502; wrap external calls in `UpstreamException.WrapAsync`
+- Seedbox stats come from qBittorrent (`GetServerStateAsync`), rclone (`GetDiskUsageAsync`) and the Swizzin panel (`ISwizzinClient`). `SeedboxQuotaService` caches the disk and traffic quotas for 24h
+- Return DTOs, never entities or options. `/config` is an allow-list without secrets
+- Phases must query through `ActiveReleases(jobName)`, which leaves out held releases
+- Integration tests (`Harrbor.Tests/Api`) use `HarrborApiFactory`: the real host in a temp content root with FakeItEasy fakes for external services. Never point it at the project directory, whose `appsettings.local.json` has real services
+
 ### Data Model
 
 `TrackedRelease` tracks each download through the pipeline with status enums for each phase:
 - `DownloadStatus`, `TransferStatus`, `ExtractionStatus`, `ConversionStatus`, `ImportStatus`, `CleanupStatus`, `ArchivalStatus`
 - `PublishedAtUtc` gates Import: a release is importable only once it has been published from the holding dir
 - `RemoteItemPath` is null until the download completes; rows from before 0.0.9 are filled in at startup by `RemoteItemPathBackfill`
+- `HeldAtUtc` takes a release out of every phase until it is cleared
 - Error tracking: `ErrorCount`, `LastError`, `LastErrorAtUtc`
 - Timestamps for each phase completion
 

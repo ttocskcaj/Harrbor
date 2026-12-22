@@ -16,6 +16,12 @@ public interface IPublishPhaseHandler : IPhaseHandler
 /// </summary>
 public class PublishPhaseHandler : IPublishPhaseHandler
 {
+    /// <summary>
+    /// Starts every error this phase records. Publishing has no status of its own, so this is how a stuck
+    /// publish is recognised.
+    /// </summary>
+    public const string ErrorPrefix = "Publish failed: ";
+
     private readonly ILogger<PublishPhaseHandler> _logger;
 
     public PublishPhaseHandler(ILogger<PublishPhaseHandler> logger)
@@ -26,8 +32,8 @@ public class PublishPhaseHandler : IPublishPhaseHandler
     public async Task ExecuteAsync(JobDefinition job, HarrborDbContext dbContext, CancellationToken cancellationToken)
     {
         var ready = await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name
-                && r.PublishedAtUtc == null
+            .ActiveReleases(job.Name)
+            .Where(r => r.PublishedAtUtc == null
                 && r.TransferStatus == TransferStatus.Completed
                 && r.ExtractionStatus == ExtractionStatus.Completed
                 && (r.ConversionStatus == ConversionStatus.Completed
@@ -66,13 +72,13 @@ public class PublishPhaseHandler : IPublishPhaseHandler
 
         if (!sourceExists)
         {
-            RecordError(job, release, $"Holding item not found: {source}");
+            RecordError(job, release, $"{ErrorPrefix}Holding item not found: {source}");
             return;
         }
 
         if (destinationExists)
         {
-            RecordError(job, release, $"Cannot publish: destination already exists: {destination}");
+            RecordError(job, release, $"{ErrorPrefix}destination already exists: {destination}");
             return;
         }
 
@@ -87,13 +93,18 @@ public class PublishPhaseHandler : IPublishPhaseHandler
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            RecordError(job, release, $"Publish failed: {ex.Message}");
+            RecordError(job, release, $"{ErrorPrefix}{ex.Message}");
         }
     }
 
     private void MarkPublished(JobDefinition job, TrackedRelease release, string destination, bool recovered)
     {
         release.PublishedAtUtc = DateTime.UtcNow;
+        if (release.LastError?.StartsWith(ErrorPrefix, StringComparison.Ordinal) == true)
+        {
+            release.LastError = null;
+            release.LastErrorAtUtc = null;
+        }
         _logger.LogInformation(
             "Job '{JobName}': Published '{ReleaseName}' to {Destination}{Recovered}",
             job.Name, release.Name, destination, recovered ? " (already moved on a previous run)" : "");

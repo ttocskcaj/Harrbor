@@ -14,6 +14,9 @@ Harrbor is configured via `appsettings.json`. For local development, use `appset
   "Harrbor": {
     "DataPath": "./data"
   },
+  "Api": {
+    "ApiKey": ""
+  },
   "QBittorrent": {
     "BaseUrl": "http://seedbox.example.com:8080",
     "Username": "admin",
@@ -90,6 +93,12 @@ Harrbor is configured via `appsettings.json`. For local development, use `appset
 |---------|---------|-------------|
 | `DataPath` | `./data` | Directory for SQLite database |
 
+### Api
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `ApiKey` | empty | Key for the [management API](API.md), sent in the `X-Api-Key` header. It allows every operation. While empty, the API is disabled |
+
 ### QBittorrent
 
 | Setting | Default | Description |
@@ -122,6 +131,14 @@ Settings for rclone SFTP transfers.
 | `Transfers` | `4` | Concurrent file transfers |
 | `Checkers` | `8` | Concurrent file checkers |
 | `AdditionalFlags` | `[]` | Extra rclone flags |
+
+### Seedbox
+
+Optional, for the [management API](API.md#seedbox).
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `SwizzinUrl` | empty | Base URL of your [Swizzin](https://swizzin.ltd) panel, e.g. `https://seedbox.example.com`. Harrbor reads your disk quota and traffic allowance from it, logging in with the `QBittorrent` username and password |
 
 ### Conversion
 

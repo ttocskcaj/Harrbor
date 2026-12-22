@@ -17,6 +17,8 @@ services:
       - PUID=1000
       - PGID=1000
       - TZ=Pacific/Auckland
+      # Optional: enables the management API. Make your own key: openssl rand -hex 32
+      # - Api__ApiKey=
     volumes:
       # Configuration
       - ./config/appsettings.json:/app/appsettings.json:ro
@@ -41,6 +43,8 @@ services:
 | `PUID` | 1000 | User ID for file permissions |
 | `PGID` | 1000 | Group ID for file permissions |
 | `TZ` | UTC | Timezone for logs |
+
+Any setting can also be given as an environment variable, with `__` between the levels. `Api__ApiKey` enables the [management API](API.md) on the same port as the health checks.
 
 ## Volume Mounts
 

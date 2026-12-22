@@ -23,8 +23,8 @@ so `appsettings.local.json` in the repo is not picked up):
    #!/bin/sh
    case "$1" in obscure) echo x;; *) exit 0;; esac
    ```
-3. **Sonarr stub** (discovery runs on the FIRST cycle uncaught — an unreachable
-   Sonarr kills the host): python http server on the port your config names,
+3. **Sonarr stub** (without it every cycle stops at discovery and is retried on
+   the next one): python http server on the port your config names,
    serving `/api/v3/system/status` → `{"appName":"Sonarr"}`,
    `/api/v3/queue` → `{"page":1,"pageSize":100,"totalRecords":0,"records":[]}`,
    `/api/v3/history` → same shape with `pageSize:50`.
@@ -38,7 +38,11 @@ so `appsettings.local.json` in the repo is not picked up):
    cd $SCRATCH && PATH=$SCRATCH/bin:$PATH ASPNETCORE_URLS=http://127.0.0.1:18080 \
      timeout -s INT 14 dotnet <repo>/src/Harrbor/bin/Debug/net10.0/Harrbor.dll
    ```
-   SIGINT gives graceful shutdown; 14s ≈ startup + 2–3 cycles.
+   SIGINT gives graceful shutdown; 14s ≈ startup + 2–3 cycles. If you start it
+   with `&` from a script, stop it with SIGTERM: the shell makes it ignore SIGINT.
+
+Set `"Api": {"ApiKey": "k"}` in the config to drive it over HTTP
+(`curl -H 'X-Api-Key: k' http://127.0.0.1:18080/api/v1/status`; see `docs/wiki/API.md`).
 
 ## Driving mid-pipeline phases
 

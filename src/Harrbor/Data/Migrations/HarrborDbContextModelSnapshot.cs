@@ -15,7 +15,21 @@ namespace Harrbor.Data.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.14");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
+
+            modelBuilder.Entity("Harrbor.Data.Entities.JobState", b =>
+                {
+                    b.Property<string>("JobName")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PausedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("JobName");
+
+                    b.ToTable("JobStates");
+                });
 
             modelBuilder.Entity("Harrbor.Data.Entities.TrackedRelease", b =>
                 {
@@ -76,6 +90,9 @@ namespace Harrbor.Data.Migrations
 
                     b.Property<int>("FilesConverted")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("HeldAtUtc")
+                        .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("ImportCompletedAtUtc")
                         .HasColumnType("TEXT");

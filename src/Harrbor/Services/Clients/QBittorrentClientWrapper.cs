@@ -248,6 +248,27 @@ public class QBittorrentClientWrapper : IQBittorrentClient, IDisposable
         }
     }
 
+    public async Task<GlobalTransferExtendedInfo> GetServerStateAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await EnsureLoggedInAsync(cancellationToken);
+            // Response id 0 asks for everything rather than the changes since an earlier response
+            var data = await ExecuteWithRetryAsync(
+                () => _client.GetPartialDataAsync(0, cancellationToken),
+                cancellationToken);
+            return data.ServerState;
+        }
+        catch (QBittorrentClientRequestException ex)
+        {
+            InvalidateLoginOnAuthError(ex);
+            _logger.LogError(
+                "qBittorrent GetServerState failed: {StatusCode} - {Message}",
+                ex.StatusCode, ex.Message);
+            throw;
+        }
+    }
+
     public async Task<bool> IsConnectedAsync(CancellationToken cancellationToken = default)
     {
         var result = await TestConnectionAsync(cancellationToken);

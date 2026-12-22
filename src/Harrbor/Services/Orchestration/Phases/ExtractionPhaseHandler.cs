@@ -33,8 +33,8 @@ public class ExtractionPhaseHandler : IExtractionPhaseHandler
         // ImportStatus == Pending keeps releases that were imported before this phase existed
         // (and whose staging files are gone) from ever being scanned
         var pendingExtractions = await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name
-                && r.TransferStatus == TransferStatus.Completed
+            .ActiveReleases(job.Name)
+            .Where(r => r.TransferStatus == TransferStatus.Completed
                 && r.ExtractionStatus == ExtractionStatus.Pending
                 && r.ImportStatus == ImportStatus.Pending)
             .OrderBy(r => r.CreatedAtUtc)

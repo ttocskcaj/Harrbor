@@ -372,6 +372,27 @@ public class MediaServiceClientBaseTests : IDisposable
         var request = _handler.Requests.First();
         request.Headers.Should().Contain(h => h.Key == "X-Api-Key" && h.Value.Contains("test-api-key"));
     }
+
+    [Fact]
+    public async Task TriggerImportScanAsync_SendsTheServicesScanCommand()
+    {
+        string? body = null;
+        using var http = new HttpClient(new CapturingHandler(b => body = b));
+        using var sonarr = new TestMediaServiceClient(http, "http://localhost", "key", A.Fake<ILogger>());
+
+        await sonarr.TriggerImportScanAsync("/tv/Show", "ABC", TestContext.Current.CancellationToken);
+
+        body.Should().Be("""{"name":"TestScan","path":"/tv/Show","downloadClientId":"ABC","importMode":"Auto"}""");
+    }
+
+    private sealed class CapturingHandler(Action<string> capture) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            capture(await request.Content!.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(HttpStatusCode.Created);
+        }
+    }
 }
 
 /// <summary>
@@ -390,6 +411,8 @@ public class TestMediaServiceClient : MediaServiceClientBase, IDisposable
     {
         _httpClient = httpClient;
     }
+
+    protected override string ImportScanCommand => "TestScan";
 
     protected override string GetQueueQueryParameters()
     {

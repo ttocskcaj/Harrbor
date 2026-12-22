@@ -23,9 +23,10 @@ public interface IMediaService
     Task<bool> HasImportedAsync(string downloadId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Triggers a manual import scan for the specified path.
+    /// Asks the service to import a finished download from <paramref name="path"/>, which must be the path as the
+    /// service itself sees it. Returns once the command is queued; the import happens later.
     /// </summary>
-    Task TriggerManualImportAsync(string path, CancellationToken cancellationToken = default);
+    Task TriggerImportScanAsync(string path, string downloadId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Checks if the service is healthy and reachable.

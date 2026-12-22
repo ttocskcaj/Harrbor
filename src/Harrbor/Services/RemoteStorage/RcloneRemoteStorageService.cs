@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using Harrbor.Configuration;
@@ -9,17 +10,22 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
 {
     private readonly RemoteStorageOptions _options;
     private readonly ILogger<RcloneRemoteStorageService> _logger;
+    private readonly TransferProgressStore _progressStore;
     private readonly string _remotePrefix;
 
     public RcloneRemoteStorageService(
         IOptions<RemoteStorageOptions> options,
+        TransferProgressStore progressStore,
         ILogger<RcloneRemoteStorageService> logger)
     {
         _options = options.Value;
+        _progressStore = progressStore;
         _logger = logger;
         _remotePrefix = BuildRemotePrefix();
         _logger.LogDebug("Rclone remote prefix: {RemotePrefix}", RedactSensitiveArgs(_remotePrefix));
     }
+
+    private static readonly TimeSpan KillTimeout = TimeSpan.FromSeconds(10);
 
     private string BuildRemotePrefix()
     {
@@ -141,6 +147,7 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
 
         var outputLines = new List<string>();
         var errorLines = new List<string>();
+        long bytesTransferred = 0;
 
         process.OutputDataReceived += (_, e) =>
         {
@@ -155,14 +162,16 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
         {
             if (!string.IsNullOrEmpty(e.Data))
             {
-                errorLines.Add(e.Data);
-                // rclone sends progress to stderr
-                if (e.Data.Contains("Transferred:"))
+                // rclone sends progress to stderr. Keep it out of the error text: a long transfer prints a lot of it.
+                if (RcloneStatsParser.TryParse(e.Data, out var progress))
                 {
+                    bytesTransferred = progress.BytesTransferred;
+                    _progressStore.Set(destinationPath, progress);
                     _logger.LogDebug("rclone progress: {Line}", e.Data);
                 }
                 else
                 {
+                    errorLines.Add(e.Data);
                     _logger.LogTrace("rclone stderr: {Line}", e.Data);
                 }
             }
@@ -181,6 +190,8 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
             try
             {
                 process.Kill(entireProcessTree: true);
+                // Wait until it's gone, so another transfer to the same destination can't overlap with it
+                await process.WaitForExitAsync(CancellationToken.None).WaitAsync(KillTimeout, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -188,12 +199,17 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
             }
             throw;
         }
+        finally
+        {
+            _progressStore.Remove(destinationPath);
+        }
 
         stopwatch.Stop();
 
         if (process.ExitCode != 0)
         {
-            var errorOutput = string.Join(Environment.NewLine, errorLines);
+            // rclone quotes the whole remote in some errors, credentials included
+            var errorOutput = RedactSensitiveArgs(string.Join(Environment.NewLine, errorLines));
             _logger.LogError("rclone failed with exit code {ExitCode}: {Error}",
                 process.ExitCode, errorOutput);
 
@@ -203,9 +219,6 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
                 Error: $"rclone exit code {process.ExitCode}: {errorOutput}",
                 Interrupted: IsStopSignalExitCode(process.ExitCode));
         }
-
-        // Parse bytes transferred from rclone output
-        var bytesTransferred = ParseBytesTransferred(errorLines);
 
         return new TransferResult(
             Success: true,
@@ -234,12 +247,21 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
             };
 
             process.Start();
-            var error = await process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
+            string error;
+            try
+            {
+                error = await process.StandardError.ReadToEndAsync(cancellationToken);
+                await process.WaitForExitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                throw;
+            }
 
             if (process.ExitCode != 0)
             {
-                return new RemoteStorageConnectionResult(false, $"rclone connection test failed: {error.Trim()}");
+                return new RemoteStorageConnectionResult(false, $"rclone connection test failed: {RedactSensitiveArgs(error.Trim())}");
             }
 
             return new RemoteStorageConnectionResult(true);
@@ -247,6 +269,40 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new RemoteStorageConnectionResult(false, $"rclone connection test failed: {ex.Message}");
+        }
+    }
+
+    public async Task<RemoteDiskUsage> GetDiskUsageAsync(string path, CancellationToken cancellationToken = default)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo("rclone", ["about", _remotePrefix + path, "--json", "--contimeout=15s", "--retries=1", "--low-level-retries=1"])
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+
+        process.Start();
+        try
+        {
+            var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+            if (process.ExitCode != 0)
+            {
+                throw new RemoteStorageUnavailableException(
+                    $"Could not read disk usage (rclone exit code {process.ExitCode}): {RedactSensitiveArgs((await errorTask).Trim())}");
+            }
+            return JsonSerializer.Deserialize<RemoteDiskUsage>(await outputTask, JsonSerializerOptions.Web)
+                ?? throw new RemoteStorageUnavailableException("rclone about returned nothing");
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
         }
     }
 
@@ -327,25 +383,10 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
 
     internal static long ParseBytesTransferred(List<string> lines)
     {
-        // Look for lines like "Transferred: 1.234 GiB / 1.234 GiB, 100%, 50.000 MiB/s"
         foreach (var line in lines.AsEnumerable().Reverse())
         {
-            var match = BytesTransferredRegex().Match(line);
-            if (match.Success)
-            {
-                var value = double.Parse(match.Groups[1].Value);
-                var unit = match.Groups[2].Value;
-
-                return unit.ToUpperInvariant() switch
-                {
-                    "B" => (long)value,
-                    "KIB" => (long)(value * 1024),
-                    "MIB" => (long)(value * 1024 * 1024),
-                    "GIB" => (long)(value * 1024 * 1024 * 1024),
-                    "TIB" => (long)(value * 1024 * 1024 * 1024 * 1024),
-                    _ => (long)value
-                };
-            }
+            if (RcloneStatsParser.TryParse(line, out var progress))
+                return progress.BytesTransferred;
         }
 
         return 0;
@@ -359,7 +400,4 @@ public partial class RcloneRemoteStorageService : IRemoteStorageService
 
     [GeneratedRegex(@"(pass=|key_file_pass=)[^,\s]+")]
     private static partial Regex SensitiveArgRegex();
-
-    [GeneratedRegex(@"Transferred:\s+([\d.]+)\s+(\w+)\s+/")]
-    private static partial Regex BytesTransferredRegex();
 }

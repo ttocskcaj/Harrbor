@@ -32,7 +32,8 @@ public class DownloadPhaseHandler : IDownloadPhaseHandler
     public async Task ExecuteAsync(JobDefinition job, HarrborDbContext dbContext, IQBittorrentClient qBittorrentClient, CancellationToken cancellationToken)
     {
         var pendingDownloads = await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name && r.DownloadStatus == DownloadStatus.Pending)
+            .ActiveReleases(job.Name)
+            .Where(r => r.DownloadStatus == DownloadStatus.Pending)
             .ToListAsync(cancellationToken);
 
         if (pendingDownloads.Count == 0)

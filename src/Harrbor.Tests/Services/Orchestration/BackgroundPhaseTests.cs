@@ -107,6 +107,53 @@ public class BackgroundPhaseTests : IDisposable
     }
 
     [Fact]
+    public async Task CancelledConversion_IsFailed_SoTheReleaseIsPublishedUnconverted()
+    {
+        await SeedAsync(ReadyToConvert("DUNE"));
+        A.CallTo(() => _conversionService.ProcessAsync(A<string>._, A<IReadOnlyList<IMediaConverter>>._, A<ConversionRunOptions>._, A<CancellationToken>._))
+            .ReturnsLazily(async call =>
+            {
+                await Task.Delay(Timeout.Infinite, call.GetArgument<CancellationToken>(3));
+                return new ConversionResult([], TimeSpan.Zero);
+            });
+        await using (var db = _services.CreateContext())
+            await ConversionHandler().ExecuteAsync(Job("Fake"), db, _ct);
+        var id = (await LoadAsync())["DUNE"].Id;
+
+        await _services.Conversions.TryCancel(id)!;
+
+        var release = (await LoadAsync())["DUNE"];
+        release.ConversionStatus.Should().Be(ConversionStatus.Failed);
+        release.LastError.Should().Be("Conversion cancelled");
+        _services.Conversions.TryCancel(id).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ConversionSlotTakenInTheMeantime_PutsTheReleaseBack()
+    {
+        await SeedAsync(ReadyToConvert("DUNE"));
+        var slot = new TaskCompletionSource();
+        await using (var db = _services.CreateContext())
+        {
+            // Take the slot after the phase has seen it free: when it saves its claim
+            db.SavedChanges += (_, _) =>
+            {
+                if (!_services.Conversions.TryStart(-1, "other", (_, _) => slot.Task, _ct))
+                    return;
+                using var api = _services.CreateContext();
+                api.TrackedReleases.Single().HeldAtUtc = DateTime.UtcNow;
+                api.SaveChanges();
+            };
+            await ConversionHandler().ExecuteAsync(Job("Fake"), db, _ct);
+        }
+
+        var release = (await LoadAsync())["DUNE"];
+        release.ConversionStatus.Should().Be(ConversionStatus.Pending);
+        release.HeldAtUtc.Should().NotBeNull("a hold set in the meantime must survive");
+        slot.SetResult();
+    }
+
+    [Fact]
     public async Task TwoPendingTransfers_BothComplete_WithoutSharingAContext()
     {
         await SeedAsync(PendingTransfer("KUBO"), PendingTransfer("SUPERGIRL"));

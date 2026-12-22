@@ -15,4 +15,6 @@ public class SonarrClient : MediaServiceClientBase, ISonarrClient
 
     protected override string GetQueueQueryParameters()
         => "includeEpisode=false&includeUnknownSeriesItems=true";
+
+    protected override string ImportScanCommand => "DownloadedEpisodesScan";
 }

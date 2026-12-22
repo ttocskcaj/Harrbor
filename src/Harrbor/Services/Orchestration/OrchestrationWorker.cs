@@ -12,6 +12,7 @@ public class OrchestrationWorker : BackgroundService
     private readonly IOptions<JobOptions> _jobOptions;
     private readonly TransferCoordinator _transfers;
     private readonly ConversionCoordinator _conversions;
+    private readonly JobControl _jobControl;
     private readonly ILogger<OrchestrationWorker> _logger;
 
     public OrchestrationWorker(
@@ -19,12 +20,14 @@ public class OrchestrationWorker : BackgroundService
         IOptions<JobOptions> jobOptions,
         TransferCoordinator transfers,
         ConversionCoordinator conversions,
+        JobControl jobControl,
         ILogger<OrchestrationWorker> logger)
     {
         _scopeFactory = scopeFactory;
         _jobOptions = jobOptions;
         _transfers = transfers;
         _conversions = conversions;
+        _jobControl = jobControl;
         _logger = logger;
     }
 
@@ -35,18 +38,22 @@ public class OrchestrationWorker : BackgroundService
         if (enabledJobs.Count == 0)
         {
             _logger.LogWarning("No enabled jobs configured. OrchestrationWorker will not process any torrents.");
-            return;
         }
-
-        _logger.LogInformation(
-            "OrchestrationWorker starting with {JobCount} enabled job(s): {JobNames}",
-            enabledJobs.Count,
-            string.Join(", ", enabledJobs.Select(j => j.Name)));
+        else
+        {
+            _logger.LogInformation(
+                "OrchestrationWorker starting with {JobCount} enabled job(s): {JobNames}",
+                enabledJobs.Count,
+                string.Join(", ", enabledJobs.Select(j => j.Name)));
+        }
 
         try
         {
             var tasks = enabledJobs.Select(job => RunJobLoopAsync(job, stoppingToken));
             await Task.WhenAll(tasks);
+
+            // Without jobs, stay up for the conversions the API can start
+            await Task.Delay(Timeout.Infinite, stoppingToken);
         }
         finally
         {
@@ -69,23 +76,40 @@ public class OrchestrationWorker : BackgroundService
             job.PollingInterval,
             job.ServiceType);
 
-        // Run immediately on startup
-        await ReconcileJobAsync(job, stoppingToken);
-
-        using var timer = new PeriodicTimer(job.PollingInterval);
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        // The first cycle runs immediately. A failing cycle, the first one included, is retried on the next one:
+        // an unreachable service must not take the host (and the API) down.
+        while (true)
         {
-            try
-            {
-                await ReconcileJobAsync(job, stoppingToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(ex, "Error during reconciliation for job '{JobName}'", job.Name);
-            }
-        }
+            if (_jobControl.IsPaused(job.Name))
+                _logger.LogDebug("Job '{JobName}': Paused, skipping cycle", job.Name);
+            else
+                await RunCycleAsync(job, stoppingToken);
 
-        _logger.LogInformation("Job '{JobName}' stopping", job.Name);
+            await _jobControl.WaitForNextCycleAsync(job.Name, job.PollingInterval, stoppingToken);
+        }
+    }
+
+    /// <summary>Runs one cycle under the job's lock and records its outcome. Throws only when stopping.</summary>
+    private async Task RunCycleAsync(JobDefinition job, CancellationToken stoppingToken)
+    {
+        using var jobLock = await _jobControl.TryLockAsync(job.Name, Timeout.InfiniteTimeSpan, stoppingToken);
+
+        _jobControl.CycleStarted(job.Name);
+        string? error = null;
+        try
+        {
+            await ReconcileJobAsync(job, stoppingToken);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            // Includes an HTTP client timeout, which is an OperationCanceledException too
+            error = $"{_jobControl.GetSnapshot(job.Name).CurrentPhase}: {ex.Message}";
+            _logger.LogError(ex, "Error during reconciliation for job '{JobName}'", job.Name);
+        }
+        finally
+        {
+            _jobControl.CycleEnded(job.Name, error);
+        }
     }
 
     private async Task ReconcileJobAsync(JobDefinition job, CancellationToken cancellationToken)
@@ -93,45 +117,33 @@ public class OrchestrationWorker : BackgroundService
         _logger.LogDebug("Job '{JobName}': Starting reconciliation cycle", job.Name);
 
         using var scope = _scopeFactory.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<HarrborDbContext>();
+        var services = scope.ServiceProvider;
+        var dbContext = services.GetRequiredService<HarrborDbContext>();
 
-        // Get phase handlers from DI
-        var discoveryHandler = scope.ServiceProvider.GetRequiredService<IDiscoveryPhaseHandler>();
-        var downloadHandler = scope.ServiceProvider.GetRequiredService<IDownloadPhaseHandler>();
-        var transferHandler = scope.ServiceProvider.GetRequiredService<ITransferPhaseHandler>();
-        var extractionHandler = scope.ServiceProvider.GetRequiredService<IExtractionPhaseHandler>();
-        var conversionHandler = scope.ServiceProvider.GetRequiredService<IConversionPhaseHandler>();
-        var publishHandler = scope.ServiceProvider.GetRequiredService<IPublishPhaseHandler>();
-        var importHandler = scope.ServiceProvider.GetRequiredService<IImportPhaseHandler>();
-        var cleanupHandler = scope.ServiceProvider.GetRequiredService<ICleanupPhaseHandler>();
-        var archivalHandler = scope.ServiceProvider.GetRequiredService<IArchivalPhaseHandler>();
+        // Get queue from Sonarr/Radarr and track new releases
+        await RunPhaseAsync<IDiscoveryPhaseHandler>("discovery");
+        // Check qBittorrent for completed downloads
+        await RunPhaseAsync<IDownloadPhaseHandler>("download");
+        // Start rclone transfers in the background
+        await RunPhaseAsync<ITransferPhaseHandler>("transfer");
+        // Unpack archives in staging
+        await RunPhaseAsync<IExtractionPhaseHandler>("extraction");
+        // Rewrite media files clients can't play (e.g. DV P7 -> 8.1), in the background
+        await RunPhaseAsync<IConversionPhaseHandler>("conversion");
+        // Move finished releases from the holding dir to where Sonarr/Radarr looks
+        await RunPhaseAsync<IPublishPhaseHandler>("publish");
+        // Check if Sonarr/Radarr has imported
+        await RunPhaseAsync<IImportPhaseHandler>("import");
+        // Delete files from staging
+        await RunPhaseAsync<ICleanupPhaseHandler>("cleanup");
+        // Change torrent category
+        await RunPhaseAsync<IArchivalPhaseHandler>("archival");
 
-        // 1. DISCOVER - Get queue from Sonarr/Radarr and track new releases
-        await discoveryHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 2. PROCESS PENDING DOWNLOADS - Check qBittorrent for completed downloads
-        await downloadHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 3. PROCESS PENDING TRANSFERS - Run rclone transfers
-        await transferHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 4. PROCESS PENDING EXTRACTIONS - Unpack archives in staging
-        await extractionHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 5. PROCESS PENDING CONVERSIONS - Rewrite media files clients can't play (e.g. DV P7 -> 8.1)
-        await conversionHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 6. PUBLISH - Move finished releases from the holding dir to where Sonarr/Radarr looks
-        await publishHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 7. PROCESS PENDING IMPORTS - Check if Sonarr/Radarr has imported
-        await importHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 8. PROCESS PENDING CLEANUP - Delete files from staging
-        await cleanupHandler.ExecuteAsync(job, dbContext, cancellationToken);
-
-        // 9. PROCESS PENDING ARCHIVAL - Change torrent category
-        await archivalHandler.ExecuteAsync(job, dbContext, cancellationToken);
+        async Task RunPhaseAsync<THandler>(string phase) where THandler : IPhaseHandler
+        {
+            _jobControl.PhaseStarted(job.Name, phase);
+            await services.GetRequiredService<THandler>().ExecuteAsync(job, dbContext, cancellationToken);
+        }
 
         // Log summary of tracked releases for this job
         var summary = await dbContext.TrackedReleases

@@ -81,8 +81,8 @@ public class TransferPhaseHandler : ITransferPhaseHandler
         // 2. Failed transfers eligible for retry (under retry limit, cooldown elapsed)
         // A release whose transfer task is still winding down is skipped, so it never runs twice.
         var pendingTransfers = (await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name
-                && r.DownloadStatus == DownloadStatus.Completed
+            .ActiveReleases(job.Name)
+            .Where(r => r.DownloadStatus == DownloadStatus.Completed
                 && r.TransferStatus == TransferStatus.Pending)
             .OrderBy(r => r.CreatedAtUtc)
             .ToListAsync(cancellationToken))
@@ -96,8 +96,8 @@ public class TransferPhaseHandler : ITransferPhaseHandler
         if (remainingSlots > 0)
         {
             var retryableTransfers = (await dbContext.TrackedReleases
-                .Where(r => r.JobName == job.Name
-                    && r.DownloadStatus == DownloadStatus.Completed
+                .ActiveReleases(job.Name)
+                .Where(r => r.DownloadStatus == DownloadStatus.Completed
                     && r.TransferStatus == TransferStatus.Failed
                     && r.ErrorCount < job.MaxTransferRetries
                     && r.LastErrorAtUtc != null
@@ -143,7 +143,8 @@ public class TransferPhaseHandler : ITransferPhaseHandler
                 start.ReleaseId,
                 job.Name,
                 (sp, ct) => RunTransferAsync(job, start, sp, getRemoteStorage(sp), getMediaService, ct),
-                cancellationToken);
+                cancellationToken,
+                sp => MarkCancelledAsync(job, start.ReleaseId, sp.GetRequiredService<HarrborDbContext>()));
         }
     }
 
@@ -181,6 +182,20 @@ public class TransferPhaseHandler : ITransferPhaseHandler
 
         if (mediaService != null)
             await CheckStagedLayoutAsync(job, [release], mediaService, cancellationToken);
+    }
+
+    /// <summary>Records a transfer stopped by the user: failed, with no automatic retries left.</summary>
+    private static async Task MarkCancelledAsync(JobDefinition job, int releaseId, HarrborDbContext dbContext)
+    {
+        var release = await dbContext.TrackedReleases.FirstOrDefaultAsync(r => r.Id == releaseId);
+        if (release is not { TransferStatus: TransferStatus.InProgress })
+            return;
+
+        release.TransferStatus = TransferStatus.Failed;
+        release.ErrorCount = Math.Max(release.ErrorCount, job.MaxTransferRetries);
+        release.LastError = "Transfer cancelled";
+        release.LastErrorAtUtc = DateTime.UtcNow;
+        await dbContext.SaveChangesAsync();
     }
 
     /// <returns>True if the transfer completed.</returns>

@@ -18,6 +18,10 @@ public interface IQBittorrentClient
     Task SetCategoryAsync(string hash, string category, CancellationToken cancellationToken = default);
     Task EnsureCategoryExistsAsync(string category, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<string>> GetCategoriesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Global speeds, traffic totals and free disk space.</summary>
+    Task<GlobalTransferExtendedInfo> GetServerStateAsync(CancellationToken cancellationToken = default);
+
     Task<bool> IsConnectedAsync(CancellationToken cancellationToken = default);
     Task<ConnectionTestResult> TestConnectionAsync(CancellationToken cancellationToken = default);
 }

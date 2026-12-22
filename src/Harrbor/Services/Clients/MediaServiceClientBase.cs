@@ -34,6 +34,9 @@ public abstract class MediaServiceClientBase : IMediaService
 
     protected abstract string GetQueueQueryParameters();
 
+    /// <summary>The command that imports a finished download from a path.</summary>
+    protected abstract string ImportScanCommand { get; }
+
     public async Task<bool> IsHealthyAsync(CancellationToken cancellationToken = default)
     {
         const string path = "api/v3/system/status";
@@ -53,12 +56,13 @@ public abstract class MediaServiceClientBase : IMediaService
         }
     }
 
-    public async Task TriggerManualImportAsync(string path, CancellationToken cancellationToken = default)
+    public async Task TriggerImportScanAsync(string path, string downloadId, CancellationToken cancellationToken = default)
     {
         var command = new
         {
-            name = "ManualImport",
+            name = ImportScanCommand,
             path,
+            downloadClientId = downloadId,
             importMode = "Auto"
         };
 
@@ -71,7 +75,7 @@ public abstract class MediaServiceClientBase : IMediaService
             response.EnsureSuccessStatusCode();
         }
 
-        _logger.LogInformation("Triggered manual import for path: {Path}", path);
+        _logger.LogInformation("Triggered import scan for path: {Path}", path);
     }
 
     public async Task<IReadOnlyList<QueueItem>> GetQueueAsync(CancellationToken cancellationToken = default)

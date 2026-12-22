@@ -80,7 +80,7 @@ COPY --from=build /app/publish .
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-# Expose health check port
+# Expose health check and API port
 EXPOSE 8080
 
 # Configure environment (PUID/PGID/TZ like linuxserver images)
@@ -90,6 +90,7 @@ ENV TZ=UTC
 ENV HOME=/home/harrbor
 ENV ASPNETCORE_URLS=http://+:8080
 ENV ASPNETCORE_ENVIRONMENT=Production
+ENV HARRBOR_VERSION=${VERSION}
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

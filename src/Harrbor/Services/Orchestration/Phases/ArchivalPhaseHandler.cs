@@ -31,8 +31,8 @@ public class ArchivalPhaseHandler : IArchivalPhaseHandler
     public async Task ExecuteAsync(JobDefinition job, HarrborDbContext dbContext, IQBittorrentClient qBittorrentClient, CancellationToken cancellationToken)
     {
         var pendingArchival = await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name
-                && r.CleanupStatus == CleanupStatus.Completed
+            .ActiveReleases(job.Name)
+            .Where(r => r.CleanupStatus == CleanupStatus.Completed
                 && r.ArchivalStatus == ArchivalStatus.Pending)
             .ToListAsync(cancellationToken);
 

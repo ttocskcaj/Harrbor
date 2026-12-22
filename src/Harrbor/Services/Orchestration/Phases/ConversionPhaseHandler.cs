@@ -36,8 +36,8 @@ public class ConversionPhaseHandler : IConversionPhaseHandler
     public async Task ExecuteAsync(JobDefinition job, HarrborDbContext dbContext, CancellationToken cancellationToken)
     {
         var pending = await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name
-                && r.TransferStatus == TransferStatus.Completed
+            .ActiveReleases(job.Name)
+            .Where(r => r.TransferStatus == TransferStatus.Completed
                 && r.ExtractionStatus == ExtractionStatus.Completed
                 && r.ConversionStatus == ConversionStatus.Pending
                 && r.ImportStatus == ImportStatus.Pending)
@@ -81,12 +81,36 @@ public class ConversionPhaseHandler : IConversionPhaseHandler
         {
             dbContext.Entry(toConvert).State = EntityState.Detached;
             var releaseId = toConvert.Id;
-            _coordinator.TryStart(
+            var started = _coordinator.TryStart(
                 releaseId,
                 job.Name,
                 (sp, ct) => RunConversionAsync(job, releaseId, sp.GetRequiredService<HarrborDbContext>(), ct),
-                cancellationToken);
+                cancellationToken,
+                sp => MarkCancelledAsync(releaseId, sp.GetRequiredService<HarrborDbContext>()));
+
+            if (!started)
+            {
+                // Another job (or an ad-hoc conversion) took the only slot in the meantime; try again next cycle
+                // Attached first, so that only these columns are written and a hold set since isn't lost
+                dbContext.Attach(toConvert);
+                toConvert.ConversionStatus = ConversionStatus.Pending;
+                toConvert.ConversionStartedAtUtc = null;
+                await dbContext.SaveChangesAsync(cancellationToken);
+            }
         }
+    }
+
+    /// <summary>Records a conversion stopped by the user: failed, so the release is published unconverted.</summary>
+    private static async Task MarkCancelledAsync(int releaseId, HarrborDbContext dbContext)
+    {
+        var release = await dbContext.TrackedReleases.FirstOrDefaultAsync(r => r.Id == releaseId);
+        if (release is not { ConversionStatus: ConversionStatus.InProgress })
+            return;
+
+        release.ConversionCompletedAtUtc = DateTime.UtcNow;
+        release.ConversionSummary = "cancelled";
+        MarkFailed(release, "Conversion cancelled");
+        await dbContext.SaveChangesAsync();
     }
 
     /// <summary>One conversion, run in the background with its own scope and DbContext.</summary>

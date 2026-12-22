@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Serilog;
+using Harrbor.Api;
 using Harrbor.Configuration;
 using Harrbor.Data;
 using Harrbor.Data.Entities;
@@ -63,6 +64,7 @@ try
         options.UseSqlite($"Data Source={dbPath}"));
 
     // Services
+    builder.Services.AddSingleton<TransferProgressStore>();
     builder.Services.AddSingleton<IQBittorrentClient, QBittorrentClientWrapper>();
     builder.Services.AddScoped<IRemoteStorageService, RcloneRemoteStorageService>();
     builder.Services.AddScoped<IArchiveExtractionService, ArchiveExtractionService>();
@@ -81,6 +83,7 @@ try
     // Phase Handlers
     builder.Services.AddSingleton<TransferCoordinator>();
     builder.Services.AddSingleton<ConversionCoordinator>();
+    builder.Services.AddSingleton<JobControl>();
     builder.Services.AddScoped<IDiscoveryPhaseHandler, DiscoveryPhaseHandler>();
     builder.Services.AddScoped<IDownloadPhaseHandler, DownloadPhaseHandler>();
     builder.Services.AddScoped<ITransferPhaseHandler, TransferPhaseHandler>();
@@ -101,6 +104,9 @@ try
         .AddCheck<SonarrHealthCheck>("sonarr", tags: ["ready"])
         .AddCheck<RadarrHealthCheck>("radarr", tags: ["ready"]);
 
+    // Management API
+    builder.Services.AddHarrborApi(builder.Configuration);
+
     var app = builder.Build();
 
     // Apply migrations on startup
@@ -108,6 +114,7 @@ try
     {
         var db = scope.ServiceProvider.GetRequiredService<HarrborDbContext>();
         db.Database.Migrate();
+        await scope.ServiceProvider.GetRequiredService<JobControl>().LoadAsync(db);
 
         // Reset any stuck InProgress transfers (from interrupted runs)
         var stuckTransfers = await db.TrackedReleases
@@ -236,6 +243,7 @@ try
     }
 
     app.UseSerilogRequestLogging();
+    app.MapHarrborApi();
 
     // Health check endpoints
     app.MapHealthChecks("/health");

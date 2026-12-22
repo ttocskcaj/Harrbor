@@ -18,6 +18,9 @@ public record RemoteStorageConnectionResult(bool Success, string? Error = null);
 /// </summary>
 public class RemoteStorageUnavailableException(string message) : Exception(message);
 
+/// <summary>Sizes in bytes; null if the remote doesn't report one.</summary>
+public record RemoteDiskUsage(long? Total, long? Used, long? Free);
+
 /// <summary>What a remote path refers to.</summary>
 public enum RemoteItemKind
 {
@@ -53,6 +56,10 @@ public interface IRemoteStorageService
     /// The check could not be completed (e.g. connection refused, auth failure), so the result is unknown.
     /// </exception>
     Task<RemoteItemKind> GetItemKindAsync(string path, CancellationToken cancellationToken = default);
+
+    /// <summary>Reports the usage of the whole filesystem that <paramref name="path"/> is on.</summary>
+    /// <exception cref="RemoteStorageUnavailableException">It could not be read.</exception>
+    Task<RemoteDiskUsage> GetDiskUsageAsync(string path, CancellationToken cancellationToken = default);
 
     Task<RemoteStorageConnectionResult> TestConnectionAsync(CancellationToken cancellationToken = default);
 }

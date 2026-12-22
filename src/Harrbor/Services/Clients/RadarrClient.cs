@@ -15,4 +15,6 @@ public class RadarrClient : MediaServiceClientBase, IRadarrClient
 
     protected override string GetQueueQueryParameters()
         => "includeMovie=false&includeUnknownMovieItems=true";
+
+    protected override string ImportScanCommand => "DownloadedMoviesScan";
 }

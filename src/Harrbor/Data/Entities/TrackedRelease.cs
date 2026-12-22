@@ -164,6 +164,11 @@ public class TrackedRelease
     public DateTime? ArchivedAtUtc { get; set; }
 
     /// <summary>
+    /// When the release was put on hold through the API; null while it isn't. Every phase skips a held release.
+    /// </summary>
+    public DateTime? HeldAtUtc { get; set; }
+
+    /// <summary>
     /// Name of the hidden directory under <see cref="StagingPath"/> that holds releases until they are published.
     /// </summary>
     public const string HoldingDirectoryName = ".harrbor";
@@ -194,6 +199,19 @@ public class TrackedRelease
     /// </summary>
     public string GetWorkingItemPath() =>
         PublishedAtUtc == null ? GetHoldingItemPath() : GetFinalItemPath();
+
+    /// <summary>
+    /// Leaves the time since <paramref name="stoppedAtUtc"/>, when nothing watched for the import, out of the import
+    /// timeout. The timeout counts from <see cref="PublishedAtUtc"/>, so that moves forward.
+    /// </summary>
+    public void ExtendImportTimeout(DateTime stoppedAtUtc)
+    {
+        if (PublishedAtUtc is not { } published || ImportStatus != ImportStatus.Pending)
+            return;
+        var stopped = DateTime.UtcNow - (stoppedAtUtc > published ? stoppedAtUtc : published);
+        if (stopped > TimeSpan.Zero)
+            PublishedAtUtc = published + stopped;
+    }
 
     /// <summary>
     /// The torrent's top-level item from qBittorrent's paths: the first segment of <paramref name="contentPath"/>

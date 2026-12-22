@@ -32,6 +32,7 @@ services:
 - [How It Works](docs/wiki/How-It-Works.md)
 - [Running with Docker](docs/wiki/Running-with-Docker.md)
 - [Configuration](docs/wiki/Configuration.md)
+- [Management API](docs/wiki/API.md)
 
 ## Requirements
 

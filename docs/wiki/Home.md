@@ -9,6 +9,7 @@ Harrbor is a media orchestration service that coordinates transfers between a re
 - [How It Works](How-It-Works.md) - Understand the orchestration pipeline
 - [Running with Docker](Running-with-Docker.md) - Deploy Harrbor in your homelab
 - [Configuration](Configuration.md) - Configure jobs, services, and transfers
+- [Management API](API.md) - Monitor Harrbor and recover from failures
 - [Converters](Converters.md) - Fix media your clients can't play (e.g. Dolby Vision profile 7)
 
 ## Key Features
@@ -19,6 +20,7 @@ Harrbor is a media orchestration service that coordinates transfers between a re
 - **Import Coordination** - Waits for media managers to import before cleanup
 - **Seeding Preservation** - Never breaks torrent seeding on the seedbox
 - **Retry Logic** - Automatic retries with configurable backoff for failed transfers
+- **Management API** - See what is stuck and why, then retry, restart, hold or cancel it
 - **Multi-Job Support** - Run separate jobs for TV (Sonarr) and Movies (Radarr)
 
 ## Requirements

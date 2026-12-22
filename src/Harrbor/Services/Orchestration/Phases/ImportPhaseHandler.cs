@@ -32,8 +32,8 @@ public class ImportPhaseHandler : IImportPhaseHandler
     public async Task ExecuteAsync(JobDefinition job, HarrborDbContext dbContext, IMediaService mediaService, CancellationToken cancellationToken)
     {
         var pendingImports = await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name
-                && r.TransferStatus == TransferStatus.Completed
+            .ActiveReleases(job.Name)
+            .Where(r => r.TransferStatus == TransferStatus.Completed
                 && r.ExtractionStatus == ExtractionStatus.Completed
                 && r.PublishedAtUtc != null
                 && r.ImportStatus == ImportStatus.Pending)

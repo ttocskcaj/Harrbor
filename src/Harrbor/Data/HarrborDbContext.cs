@@ -12,6 +12,8 @@ public class HarrborDbContext : DbContext
 
     public DbSet<TrackedRelease> TrackedReleases => Set<TrackedRelease>();
 
+    public DbSet<JobState> JobStates => Set<JobState>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -35,6 +37,12 @@ public class HarrborDbContext : DbContext
             entity.Property(e => e.StagingPath).HasMaxLength(1000).IsRequired();
             entity.Property(e => e.LastError).HasMaxLength(2000);
             entity.Property(e => e.ConversionSummary).HasMaxLength(2000);
+        });
+
+        modelBuilder.Entity<JobState>(entity =>
+        {
+            entity.HasKey(e => e.JobName);
+            entity.Property(e => e.JobName).HasMaxLength(100);
         });
     }
 }

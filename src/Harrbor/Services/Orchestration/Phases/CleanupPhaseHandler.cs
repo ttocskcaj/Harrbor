@@ -21,8 +21,8 @@ public class CleanupPhaseHandler : ICleanupPhaseHandler
     public async Task ExecuteAsync(JobDefinition job, HarrborDbContext dbContext, CancellationToken cancellationToken)
     {
         var pendingCleanup = await dbContext.TrackedReleases
-            .Where(r => r.JobName == job.Name
-                && r.ImportStatus == ImportStatus.Completed
+            .ActiveReleases(job.Name)
+            .Where(r => r.ImportStatus == ImportStatus.Completed
                 && r.CleanupStatus == CleanupStatus.Pending)
             .ToListAsync(cancellationToken);
 

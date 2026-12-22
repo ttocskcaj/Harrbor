@@ -63,3 +63,7 @@ Deletes files from staging after import is confirmed, including any leftover cop
 ### 9. Archival
 
 Moves the torrent to a "completed" category in qBittorrent. This prevents re-processing while preserving seeding.
+
+## When Something Fails
+
+A transfer is retried up to `MaxTransferRetries` times. A cycle that fails, for example because Sonarr is unreachable, is tried again after the polling interval. A failed extraction, import, cleanup or archival, or a transfer that is out of retries, stays as it is until you act: use the [management API](API.md) to see the error and retry it, restart from an earlier phase, or put the release on hold.
